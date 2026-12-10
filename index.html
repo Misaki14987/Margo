@@ -21,8 +21,13 @@
     <section id="notes-pane" class="notes-pane" aria-labelledby="list-heading">
       <header class="toolbar notes-toolbar">
         <h1 id="list-heading">全部笔记</h1>
-        <button id="new-note" class="icon-button new-note" type="button" title="新建笔记" aria-label="新建笔记"></button>
+        <button popovertarget="create-menu" id="new-note" class="icon-button new-note" type="button" title="新建笔记" aria-label="新建笔记"></button>
       </header>
+      <div id="create-menu" class="action-menu" popover>
+        <button type="button" id="create-blank">空白笔记</button>
+        <button type="button" id="create-blog">博客草稿</button>
+      </div>
+      <input type="search" id="library-search" placeholder="搜索全部笔记" aria-label="搜索全部笔记">
       <div id="note-list" class="note-list"></div>
       <div id="list-resizer" class="pane-resizer" role="separator" tabindex="0" aria-label="笔记列表宽度" aria-orientation="vertical" aria-controls="notes-pane"></div>
     </section>
@@ -33,7 +38,14 @@
           <span id="save-status" role="status"></span>
           <button id="toggle-format" class="icon-button" type="button" popovertarget="formatting" title="格式" aria-label="格式">Aa</button>
           <div id="formatting" class="formatting" popover role="group" aria-label="格式工具"></div>
-          <button id="toggle-metadata" class="icon-button" type="button" aria-controls="metadata" title="笔记属性" aria-label="笔记属性"></button>
+          <button id="toggle-outline" class="icon-button" type="button" popovertarget="outline"></button>
+          <nav id="outline" class="action-menu outline" popover aria-label="笔记大纲"></nav>
+          <button id="note-actions-button" class="icon-button" type="button" popovertarget="file-menu"></button>
+          <div id="file-menu" class="action-menu" popover>
+            <button type="button" id="open-find">在笔记中查找（⌘F）</button>
+            <button type="button" id="rename-note">重命名文件…</button>
+            <button type="button" id="trash-note">移到废纸篓…</button>
+          </div>
           <button id="toggle-theme" class="icon-button" type="button"></button>
         </div>
       </header>
@@ -43,11 +55,22 @@
         <button id="discard-draft" type="button">放弃修改并重读</button>
         <button id="dismiss-feedback" type="button">关闭</button>
       </div>
+      <div id="note-find" class="note-find" role="search" aria-label="笔记内查找" hidden>
+        <input id="note-find-input" type="search" placeholder="在当前笔记中查找" aria-label="在当前笔记中查找">
+        <output id="note-find-count" aria-live="polite"></output>
+        <button id="find-previous" class="icon-button" type="button"></button>
+        <button id="find-next" class="icon-button" type="button"></button>
+        <button id="close-find" class="icon-button" type="button"></button>
+      </div>
       <div id="editor-scroll" class="editor-scroll">
         <div class="document">
           <section id="metadata" class="metadata" hidden aria-label="笔记属性">
-            <label for="yaml">笔记属性 · YAML</label>
-            <textarea id="yaml" spellcheck="false" rows="4" placeholder="例如 status: draft"></textarea>
+            <header><h2>属性</h2></header>
+            <div id="property-rows"></div>
+            <details id="yaml-source">
+              <summary>原始 YAML</summary>
+              <textarea id="yaml" aria-label="原始 YAML" spellcheck="false" rows="4" placeholder="例如 status: draft"></textarea>
+            </details>
           </section>
           <div id="editor"></div>
           <div id="editor-empty" class="editor-empty" hidden></div>
@@ -64,6 +87,14 @@
       <p id="welcome-error" role="alert"></p>
     </div>
   </section>
+  <dialog id="file-dialog" aria-labelledby="file-title">
+    <form id="file-form">
+      <h2 id="file-title"></h2>
+      <label for="filename" id="file-label"></label>
+      <input id="filename" required autocomplete="off" spellcheck="false">
+      <div class="dialog-buttons"><button type="button" id="cancel-file">取消</button><button id="confirm-file" type="submit"></button></div>
+    </form>
+  </dialog>
   <input id="image-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
   <script type="module" src="/src/main.ts"></script>
 </body>

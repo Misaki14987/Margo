@@ -6,8 +6,9 @@ import { listenerConfigCtx } from '@milkdown/kit/plugin/listener'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import { createCodeBlockCommand, toggleEmphasisCommand, toggleStrongCommand, wrapInHeadingCommand } from '@milkdown/kit/preset/commonmark'
 import { $prose } from '@milkdown/kit/utils'
-import { Plugin } from '@milkdown/kit/prose/state'
+import { Plugin, TextSelection } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+import { findRanges, outlineEntries } from './editor-tools'
 import { imageURL, scanTags } from './markdown'
 import { insertFormula, mathPlugins } from './math'
 import { NotesService } from './mygo'
@@ -80,11 +81,20 @@ export async function openEditor({ root, body, id, path, change, report, dark }:
     return NotesService.upload(id, path, await imageData(file))
   }
 
+  let findQuery = ''
+  let activeMatch = -1
+  const findDecoration = $prose(() => new Plugin({
+    props: {
+      decorations: state => DecorationSet.create(state.doc, findRanges(state.doc, findQuery).map(({ from, to }, index) =>
+        Decoration.inline(from, to, { class: index === activeMatch ? 'find-match find-current' : 'find-match' }))),
+    },
+  }))
+
   const crepe = new Crepe({
     root,
     defaultValue: body,
     preserveSource: true,
-    features: { [Crepe.Feature.Latex]: false },
+    features: { [Crepe.Feature.Latex]: false, [Crepe.Feature.Toolbar]: false },
     featureConfigs: {
       [Crepe.Feature.Placeholder]: { text: '写点什么…', mode: 'doc' },
       [Crepe.Feature.CodeMirror]: { theme: dark ? oneDark : [], copyText: '复制', searchPlaceholder: '查找语言', noResultText: '无匹配语言' },
@@ -119,6 +129,7 @@ export async function openEditor({ root, body, id, path, change, report, dark }:
     })))
     .use(mathPlugins)
     .use(tagDecoration)
+    .use(findDecoration)
     .use(accessibleEditor)
   crepe.on(listener => listener.markdownUpdated(change))
   await crepe.create()
@@ -135,6 +146,28 @@ export async function openEditor({ root, body, id, path, change, report, dark }:
 
   return {
     body: () => crepe.getMarkdown(),
+    outline: () => outlineEntries(view().state.doc),
+    jumpToHeading: (pos: number) => {
+      const editor = view()
+      editor.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos)).scrollIntoView())
+      editor.focus()
+    },
+    find: (query: string, index: number, reveal: boolean) => {
+      const editor = view()
+      findQuery = query
+      const matches = findRanges(editor.state.doc, query)
+      activeMatch = matches.length ? ((index % matches.length) + matches.length) % matches.length : -1
+      editor.dispatch(editor.state.tr)
+      const current = matches[activeMatch]
+      if (reveal && current) {
+        const marked = root.querySelector('.find-current')
+        const target = editor.domAtPos(current.from)
+        const fallback = target.node instanceof HTMLElement ? target.node : target.node.parentElement
+        const element = marked ?? fallback
+        element?.scrollIntoView({ block: 'nearest' })
+      }
+      return { count: matches.length, index: activeMatch }
+    },
     destroy: () => crepe.destroy(),
     focus: () => view().focus(),
     theme: (darkMode: boolean) => crepe.editor.action(setCodeMirrorTheme(darkMode ? oneDark : [])),

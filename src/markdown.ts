@@ -31,9 +31,12 @@ export function joinNote(parts: NoteParts, body: string, yaml: string): string {
     const divider = parts.header && body && !parts.header.endsWith('\n') ? parts.newline : ''
     return parts.header + divider + body
   }
-  const bom = parts.header.startsWith('\uFEFF') ? '\uFEFF' : ''
-  const metadata = yaml.replace(/\r?\n/g, parts.newline)
-  return `${bom}---${parts.newline}${metadata}${metadata ? parts.newline : ''}---${parts.newline}${body}`
+  if (!parts.header) return `---${parts.newline}${yaml}${parts.newline}---${parts.newline}${body}`
+  const start = parts.header.indexOf('\n') + 1
+  const suffix = parts.header.slice(start + parts.yaml.length)
+  const separator = yaml && !/^[\r\n]/.test(suffix) ? parts.newline : ''
+  const divider = body && !suffix.endsWith('\n') ? parts.newline : ''
+  return parts.header.slice(0, start) + yaml + separator + suffix + divider + body
 }
 
 interface MarkdownNode {

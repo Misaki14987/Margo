@@ -21,7 +21,9 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const sampleNote = "---\n类型: 野外记录\n状态: 草稿\n---\n# 北山步道 · 四月踏勘\n\n从龙井村出发，沿茶园边缘走到观景台。东侧那段石阶雨后容易打滑，下次绕南坡。\n\n#户外/徒步 #记录\n\n## 海拔与坡度\n\n在第一个路口记录起点海拔。水平距离为 $d$、高差为 $h$ 时，可以用下式估计平均坡度。\n\n$$\n\\theta = \\arctan\\!\\left(\\frac{h}{d}\\right)\n$$\n\n![路线海拔示意](attachments/elevation.png)\n\n## 下次出发前\n\n- [ ] 下载离线地图\n- [x] 记录补水点\n"
+const sampleFrontmatter = "---\n# 样本属性\n类型: 野外记录\n状态: 草稿  # 保留\n路线:\n  起点: 龙井村\n...\n"
+
+const sampleNote = sampleFrontmatter + "# 北山步道 · 四月踏勘\n\n从龙井村出发，沿茶园边缘走到观景台。东侧那段石阶雨后容易打滑，下次绕南坡。\n\n#户外/徒步 #记录\n\n## 海拔与坡度\n\n在第一个路口记录起点海拔。水平距离为 $d$、高差为 $h$ 时，可以用下式估计平均坡度。\n\n$$\n\\theta = \\arctan\\!\\left(\\frac{h}{d}\\right)\n$$\n\n![路线海拔示意](attachments/elevation.png)\n\n## 下次出发前\n\n- [ ] 下载离线地图\n- [x] 记录补水点\n"
 
 func TestMain(tests *testing.M) {
 	output := os.Getenv("BEAR_DESKTOP_SMOKE")
@@ -47,18 +49,28 @@ func desktopSmoke(output string) error {
 		return err
 	}
 	service := &NotesService{settings: filepath.Join(work, "preferences.json")}
-	mygo.SetFrontend(os.DirFS("dist"))
+	frontend := os.Getenv("BEAR_SMOKE_FRONTEND")
+	if frontend == "" {
+		frontend = "dist"
+	}
+	mygo.SetFrontend(os.DirFS(frontend))
 	mygo.Bind(service)
 	result := make(chan error, 1)
 	fuse := time.AfterFunc(time.Minute, func() { log.Fatal("desktop smoke timed out") })
 	defer fuse.Stop()
 	err = runApp(service, func(window *mygo.Window) {
+		mygo.App.Focus()
+		window.Focus()
 		go func() {
 			check := func() error { return checkDesktop(window, service, directory, output) }
 			if os.Getenv("BEAR_SMOKE_RESTORE") != "" {
 				check = func() error {
 					// The welcome screen leaves the workspace inert but laid out.
-					return awaitPage(window.Page(), "typeof flushNotes === 'function' && ("+restoredPaneWidths+")")
+					return awaitPage(window.Page(), `(() => {
+						if (typeof flushNotes !== 'function') return false;
+						document.getElementById('workspace').style.transition = 'none';
+						return `+restoredPaneWidths+`;
+					})()`)
 				}
 			}
 			if err := check(); err != nil {
@@ -127,22 +139,29 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 		document.querySelector('#editor h1')?.textContent.includes('北山步道') &&
 		document.querySelectorAll('.formula .katex').length === 3 &&
 		document.querySelector('#editor img')?.naturalWidth > 0 &&
-		document.querySelector('#yaml').value.includes('类型: 野外记录') &&
+		[...document.querySelectorAll('#property-rows input')].map(input => input.value).join('/') === '野外记录/草稿' &&
+		!document.querySelector('#metadata').hidden &&
 		!document.querySelector('#editor').textContent.includes('类型: 野外记录')`); err != nil {
-		if picker := os.Getenv("BEAR_SMOKE_PICKER"); picker != "" {
-			state, _ := page.Eval(`({welcome: !document.querySelector('#welcome').hidden, name: document.querySelector('#vault-name').textContent, error: document.querySelector('#welcome-error').textContent, feedback: document.querySelector('#feedback-text').textContent})`)
-			log.Printf("picker page: %v", state)
-		}
+		state, _ := page.Eval(`({
+			welcome: !document.querySelector('#welcome').hidden,
+			error: document.querySelector('#welcome-error').textContent,
+			feedback: document.querySelector('#feedback-text').textContent,
+			heading: document.querySelector('#editor h1')?.textContent,
+			formulas: document.querySelectorAll('.formula .katex').length,
+			image: document.querySelector('#editor img')?.naturalWidth,
+			properties: [...document.querySelectorAll('#property-rows input')].map(input => input.value),
+		})`)
+		log.Printf("note page: %v", state)
 		return err
 	}
 	log.Print("desktop: library, YAML, relative image, inline and block KaTeX")
 	quiet, err := page.Eval(`
 		const visible = el => el.getClientRects().length > 0;
 		return ![...document.querySelectorAll('#formatting button')].some(visible)
-			&& !visible(document.querySelector('#metadata'));
+			&& visible(document.querySelector('#metadata')) && !document.querySelector('#yaml-source').open;
 	`)
 	if err != nil || quiet != true {
-		return fmt.Errorf("format controls or note properties visible before opening: %v, %v", quiet, err)
+		return fmt.Errorf("format commands or properties default visibility: %v, %v", quiet, err)
 	}
 	controls, err := page.Eval(`
 		const trigger = document.querySelector('#toggle-format');
@@ -154,6 +173,12 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 	`)
 	if err != nil || controls != true {
 		return fmt.Errorf("opening and closing format commands: %v, %v", controls, err)
+	}
+	if err := checkNoteTools(window); err != nil {
+		return err
+	}
+	if err := checkScrollbar(window); err != nil {
+		return err
 	}
 	if err := checkPaneResizing(window, output); err != nil {
 		return err
@@ -173,27 +198,25 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 		return fmt.Errorf("formula edit: %v, %v", ready, err)
 	}
 	text, err := os.ReadFile(filepath.Join(directory, "北山步道.md"))
-	const expectedFrontmatter = "---\n类型: 野外记录\n状态: 草稿\n---\n"
+	const expectedFrontmatter = sampleFrontmatter
 	if err != nil || !strings.Contains(string(text), "$d^2$") || !strings.HasPrefix(string(text), expectedFrontmatter) {
 		return fmt.Errorf("formula/frontmatter persistence: %v, %s", err, text)
 	}
 	ready, err = page.Eval(`
-		document.querySelector('#toggle-metadata').click();
-		const metadata = document.querySelector('#yaml');
-		if (!metadata.getClientRects().length) return false;
-		metadata.value = '类型: 野外记录\n状态: 已核对';
-		metadata.dispatchEvent(new Event('input', {bubbles: true}));
+		const property = [...document.querySelectorAll('.property-row')].find(row => row.textContent === '状态');
+		const input = property.querySelector('input');
+		input.focus();
+		input.value = '已核对';
+		input.dispatchEvent(new Event('change', {bubbles: true}));
+		input.blur();
 		return await flushNotes();
 	`)
 	if err != nil || ready != true {
 		return fmt.Errorf("frontmatter edit: %v, %v", ready, err)
 	}
 	text, err = os.ReadFile(filepath.Join(directory, "北山步道.md"))
-	if err != nil || !strings.HasPrefix(string(text), "---\n类型: 野外记录\n状态: 已核对\n---\n") {
+	if err != nil || !strings.HasPrefix(string(text), strings.Replace(sampleFrontmatter, "草稿", "已核对", 1)) {
 		return fmt.Errorf("frontmatter edit was not written: %s, %v", text, err)
-	}
-	if _, err := page.Eval(`document.querySelector('#toggle-metadata').click()`); err != nil {
-		return err
 	}
 	if !strings.Contains(string(text), "- [ ] 下载离线地图") {
 		return fmt.Errorf("task list was not preserved on edit")
@@ -207,7 +230,7 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 	if err := awaitPage(page, `document.querySelectorAll('.note-row').length === 1 && document.querySelector('.note-row').title === '北山步道.md'`); err != nil {
 		return err
 	}
-	if _, err := page.Eval(`document.querySelector('#toggle-panes').click(); document.querySelector('#new-note').click()`); err != nil {
+	if _, err := page.Eval(`document.querySelector('#new-note').click(); document.querySelector('#create-blank').click(); document.querySelector('#toggle-panes').click()`); err != nil {
 		return err
 	}
 	if err := awaitPage(page, `document.querySelector('#sidebar').inert && document.querySelector('.note-row[aria-current]')?.textContent.includes('无标题')`); err != nil {
@@ -239,6 +262,72 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 		}
 	}
 	return fmt.Errorf("new note content missing on disk")
+}
+
+func checkNoteTools(window *mygo.Window) error {
+	page := window.Page()
+	ok, err := page.Eval(`
+		const search = document.querySelector('#library-search');
+		search.value = '芦苇';
+		search.dispatchEvent(new Event('input'));
+		const found = document.querySelectorAll('.note-row').length === 1 &&
+			document.querySelector('.note-row').title === '晨间观鸟.md';
+		search.value = '';
+		search.dispatchEvent(new Event('input'));
+		document.querySelector('#toggle-outline').click();
+		const entries = [...document.querySelectorAll('#outline button')];
+		if (!found || entries[2]?.textContent !== '下次出发前') return false;
+		entries[2].click();
+		const heading = document.getSelection().anchorNode?.parentElement?.closest('h2');
+		return heading?.textContent === '下次出发前' && !document.querySelector('#outline').matches(':popover-open');
+	`)
+	if err != nil || ok != true {
+		return fmt.Errorf("library search or outline navigation: %v, %v", ok, err)
+	}
+	if _, err := page.Eval(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', metaKey: true, bubbles: true, cancelable: true}))`); err != nil {
+		return err
+	}
+	if err := awaitPage(page, `document.activeElement.id === 'note-find-input'`); err != nil {
+		return err
+	}
+	ok, err = page.Eval(`
+		const input = document.querySelector('#note-find-input');
+		const count = document.querySelector('#note-find-count');
+		const press = (key, shiftKey = false) => input.dispatchEvent(new KeyboardEvent('keydown', {key, shiftKey, bubbles: true, cancelable: true}));
+		input.value = '海拔';
+		input.dispatchEvent(new Event('input'));
+		const first = count.value === '1 / 2' && document.querySelectorAll('.find-match').length === 2 &&
+			document.querySelector('.find-current').closest('h2')?.textContent === '海拔与坡度';
+		press('Enter');
+		const next = count.value === '2 / 2' && document.querySelector('.find-current').closest('p')?.textContent.includes('起点海拔');
+		press('Enter');
+		const wrapped = count.value === '1 / 2';
+		press('Enter', true);
+		const previous = count.value === '2 / 2';
+		press('Escape');
+		document.querySelector('#editor-scroll').scrollTop = 0;
+		return first && next && wrapped && previous &&
+			document.querySelector('#note-find').hidden && !document.querySelector('.find-match') &&
+			document.activeElement.classList.contains('ProseMirror');
+	`)
+	if err != nil || ok != true {
+		return fmt.Errorf("find count, match navigation or close: %v, %v", ok, err)
+	}
+	log.Print("desktop: library search, outline jump, Command-F highlight, next/previous, wrap and Escape")
+	return nil
+}
+
+func checkScrollbar(window *mygo.Window) error {
+	ok, err := window.Page().Eval(`
+		const scroll = document.querySelector('#editor-scroll');
+		const width = scroll.getBoundingClientRect().width - scroll.clientWidth;
+		const thumb = getComputedStyle(scroll, '::-webkit-scrollbar').width;
+		return thumb === '8px' && width === 8 && scroll.scrollHeight > scroll.clientHeight;
+	`)
+	if err != nil || ok != true {
+		return fmt.Errorf("8 px editor scrollbar with overflow: %v, %v", ok, err)
+	}
+	return nil
 }
 
 func awaitPage(page *mygo.Page, expression string) error {
@@ -274,6 +363,7 @@ func checkPaneResizing(window *mygo.Window, output string) error {
 	}
 
 	ready, err = page.Eval(`
+		document.getElementById('workspace').style.transition = 'none';
 		const press = (id, key, shiftKey = false) => document.getElementById(id)
 			.dispatchEvent(new KeyboardEvent('keydown', {key, shiftKey, cancelable: true}));
 		press('sidebar-resizer', 'End');
@@ -348,7 +438,7 @@ func checkPaneResizing(window *mygo.Window, output string) error {
 
 	if _, err := page.Eval(`
 		await document.fonts.ready;
-		await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), new Promise(resolve => setTimeout(resolve, 200))]);
 	`); err != nil {
 		return err
 	}
@@ -360,8 +450,15 @@ func checkPaneResizing(window *mygo.Window, output string) error {
 		return err
 	}
 	page.Reload()
-	if err := awaitPage(page, "!document.documentElement.dataset.beforeReload && document.querySelector('.formula-inline button') && ("+restoredPaneWidths+")"); err != nil {
+	if err := awaitPage(page, `!document.documentElement.dataset.beforeReload && document.querySelector('.formula-inline button') !== null`); err != nil {
 		return err
+	}
+	if _, err := page.Eval(`document.getElementById('workspace').style.transition = 'none'`); err != nil {
+		return err
+	}
+	if err := awaitPage(page, restoredPaneWidths); err != nil {
+		state, _ := page.Eval(`[...document.querySelectorAll('[role="separator"]')].map(separator => separator.getAttribute('aria-valuenow'))`)
+		return fmt.Errorf("reload separator values: %v: %w", state, err)
 	}
 	log.Print("desktop: pane limits, editor width, collapse, expand and reload")
 	return nil
@@ -399,12 +496,19 @@ func captureThemes(window *mygo.Window, output string) error {
 		ready, err := window.Page().Eval(`
 			if (document.documentElement.dataset.theme !== ` + string(quoted) + `) document.querySelector('#toggle-theme').click();
 			await document.fonts.ready;
-			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-			return document.documentElement.dataset.theme === ` + string(quoted) + `;
+			await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), new Promise(resolve => setTimeout(resolve, 200))]);
+			const editor = document.querySelector('#editor h1');
+			const selected = getComputedStyle(editor, '::selection').backgroundColor;
+			const sidebar = getComputedStyle(document.querySelector('#categories [aria-current]')).backgroundColor;
+			const thin = getComputedStyle(document.querySelector('#editor-scroll'), '::-webkit-scrollbar').width;
+			const colors = { light: 'rgb(173, 203, 247)', dark: 'rgb(56, 91, 140)' };
+			return selected === colors[` + string(quoted) + `] && sidebar === 'rgba(255, 255, 255, 0.125)' &&
+				thin === '8px' && !document.querySelector('#metadata').hidden;
 		`)
 		if err != nil || ready != true {
 			return fmt.Errorf("set theme %s: %v, %v", theme, ready, err)
 		}
+		log.Printf("desktop: capturing %s theme", theme)
 		if err := captureDesktop(window, filepath.Join(output, "macos-"+theme+".png")); err != nil {
 			return err
 		}
@@ -481,7 +585,7 @@ func writeSmokeVault(directory string) error {
 		"咖啡手记.md": "# 咖啡手记\n\n调细一格研磨，粉水比 1:16。\n下一次用相同水温复测。\n\n#生活/咖啡\n",
 		"随身清单.md": "# 随身清单\n\n- [ ] 确认备用电池\n- [x] 带水和风衣\n",
 		"读书摘录.md": "# 读书摘录\n\n记录段落和阅读时想到的问题。\n下次从第二章继续。\n\n#阅读\n",
-		"北山步道.md": sampleNote,
+		"北山步道.md": sampleNote + "\n## 附记\n" + strings.Repeat("\n下山后记录当天的路线和用时。\n", 24),
 	}
 	order := []string{"北山步道.md", "晨间观鸟.md", "咖啡手记.md", "随身清单.md", "读书摘录.md"}
 	for index, name := range order {

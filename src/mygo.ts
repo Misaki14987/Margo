@@ -20,9 +20,13 @@ export interface Note {
 // ---- Services ----
 
 export const NotesService = {
+  blogDraft: bind<[string], Note>("NotesService.BlogDraft", (id: string) => [id]),
   choose: bind<[], Library | null>("NotesService.Choose", () => []),
   create: bind<[string], Note>("NotesService.Create", (id: string) => [id]),
   current: bind<[], Library | null>("NotesService.Current", () => []),
+  rename: bind<[string, string, string, string], Note>("NotesService.Rename", (id: string, name: string, revision: string, newName: string) => [id, name, revision, newName]),
   save: bind<[string, string, string, string], Note>("NotesService.Save", (id: string, name: string, revision: string, markdown: string) => [id, name, revision, markdown]),
+  today: bind<[string], Note>("NotesService.Today", (id: string) => [id]),
+  trash: bind<[string, string, string], void>("NotesService.Trash", (id: string, name: string, revision: string) => [id, name, revision]),
   upload: bind<[string, string, string], string>("NotesService.Upload", (id: string, notePath: string, encoded: string) => [id, notePath, encoded]),
 } as const;

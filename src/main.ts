@@ -1,13 +1,12 @@
-import { Bold, CodeXml, createElement, FileText, FolderOpen, Hash, Heading2, ImagePlus, Italic, ListTodo, Moon, PanelLeftClose, PanelLeftOpen, Sigma, SlidersHorizontal, Sun, Tags, FilePlus2 } from 'lucide'
-import { parseDocument } from 'yaml'
+import { ChevronDown, ChevronUp, ListTree, X, CalendarDays, Ellipsis, Bold, CodeXml, createElement, FileText, FolderOpen, Hash, Heading2, ImagePlus, Italic, ListTodo, Moon, PanelLeftClose, PanelLeftOpen, Sigma, Sun, Tags, FilePlus2 } from 'lucide'
 import { errorMessage, openEditor, type NoteEditor } from './editor'
-import { joinNote, matchesTag, noteSummary, splitNote, tagTree, type NoteParts, type TagBranch } from './markdown'
+import { joinNote, splitNote, tagTree, type NoteParts, type TagBranch } from './markdown'
 import { NotesService, type Library, type Note } from './mygo'
+import { indexNote, listNotes, type Filter, type IndexedNote } from './library-list'
 import { enablePaneResizing } from './pane-layout'
+import { metadataDocument, propertyRows, replaceProperty } from './properties'
 import './style.css'
 
-type Filter = { kind: 'all' | 'untagged' | 'todo' } | { kind: 'tag'; path: string }
-type IndexedNote = Note & ReturnType<typeof noteSummary>
 type Icon = Parameters<typeof createElement>[0]
 
 interface Draft {
@@ -36,9 +35,23 @@ const tags = element('tags', HTMLElement)
 const noteList = element('note-list', HTMLElement)
 const listHeading = element('list-heading', HTMLElement)
 const newNote = element('new-note', HTMLButtonElement)
+const search = element('library-search', HTMLInputElement)
+const createMenu = element('create-menu', HTMLElement)
+const fileMenu = element('file-menu', HTMLElement)
+const fileButton = element('note-actions-button', HTMLButtonElement)
+const fileDialog = element('file-dialog', HTMLDialogElement)
+const filename = element('filename', HTMLInputElement)
+const fileConfirm = element('confirm-file', HTMLButtonElement)
 const panes = element('toggle-panes', HTMLButtonElement)
 const theme = element('toggle-theme', HTMLButtonElement)
-const metadataButton = element('toggle-metadata', HTMLButtonElement)
+const outlineButton = element('toggle-outline', HTMLButtonElement)
+const outline = element('outline', HTMLElement)
+const findBar = element('note-find', HTMLElement)
+const findInput = element('note-find-input', HTMLInputElement)
+const findCount = element('note-find-count', HTMLOutputElement)
+const findPrevious = element('find-previous', HTMLButtonElement)
+const findNext = element('find-next', HTMLButtonElement)
+const findClose = element('close-find', HTMLButtonElement)
 const formatButton = element('toggle-format', HTMLButtonElement)
 const formatting = element('formatting', HTMLElement)
 const imageFile = element('image-file', HTMLInputElement)
@@ -46,6 +59,8 @@ const editorRoot = element('editor', HTMLElement)
 const editorEmpty = element('editor-empty', HTMLElement)
 const editorScroll = element('editor-scroll', HTMLElement)
 const metadata = element('metadata', HTMLElement)
+const propertyList = element('property-rows', HTMLElement)
+const yamlSource = element('yaml-source', HTMLDetailsElement)
 const yamlInput = element('yaml', HTMLTextAreaElement)
 const saveStatus = element('save-status', HTMLElement)
 const feedback = element('feedback', HTMLElement)
@@ -58,6 +73,7 @@ let library: Library | null = null
 let notes = new Map<string, IndexedNote>()
 let filter: Filter = { kind: 'all' }
 let draft: Draft | null = null
+let findIndex = 0
 let busy = false
 let editTimer: number | undefined
 let saving: Promise<boolean> | undefined
@@ -66,6 +82,7 @@ let themeMode = localStorage.getItem('theme') ?? (matchMedia('(prefers-color-sch
 
 const categoryOptions = [
   { key: 'all', text: '全部笔记', icon: FileText },
+  { key: 'journal', text: '今日日记', icon: CalendarDays },
   { key: 'untagged', text: '未加标签', icon: Tags },
   { key: 'todo', text: '待办', icon: ListTodo },
 ] as const
@@ -103,10 +120,6 @@ function report(message: string, saveError = false) {
   dismiss.hidden = saveError
 }
 
-function indexNote(note: Note): IndexedNote {
-  return { ...note, ...noteSummary(splitNote(note.markdown).body) }
-}
-
 async function exclusive(action: () => Promise<void>) {
   if (busy) return
   busy = true
@@ -119,19 +132,8 @@ async function exclusive(action: () => Promise<void>) {
   }
 }
 
-function sortedNotes() {
-  return [...notes.values()].sort((left, right) => right.modified - left.modified || left.path.localeCompare(right.path))
-}
-
 function visibleNotes() {
-  return sortedNotes().filter(note => {
-    switch (filter.kind) {
-      case 'all': return true
-      case 'untagged': return !note.tags.length
-      case 'todo': return note.todo
-      case 'tag': return matchesTag(note.tags, filter.path)
-    }
-  })
+  return listNotes(notes.values(), filter, search.value)
 }
 
 const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' })
@@ -150,6 +152,12 @@ function relativeDate(timestamp: number) {
 function chooseFilter(next: Filter) {
   void exclusive(async () => {
     if (!await flush()) return
+    if (next.kind === 'journal' && library) {
+      const today = await NotesService.today(library.id)
+      notes.set(today.path, indexNote(today))
+      await showNote(today)
+    }
+    search.value = ''
     filter = next
     const visible = visibleNotes()
     if (!visible.some(note => note.path === draft?.note.path)) await showNote(visible[0])
@@ -171,7 +179,7 @@ function navButton(label: string, iconNode: Icon, selected: boolean, activate: (
 
 function tagButtons(branches: TagBranch[], depth = 0): HTMLButtonElement[] {
   return branches.flatMap(branch => {
-    const button = navButton(branch.label, Hash, filter.kind === 'tag' && filter.path === branch.path,
+    const button = navButton(branch.label, Hash, !search.value.trim() && filter.kind === 'tag' && filter.path === branch.path,
       () => chooseFilter({ kind: 'tag', path: branch.path }))
     button.style.setProperty('--depth', String(depth))
     button.title = `#${branch.path}`
@@ -181,13 +189,13 @@ function tagButtons(branches: TagBranch[], depth = 0): HTMLButtonElement[] {
 
 function renderNavigation() {
   categories.replaceChildren(...categoryOptions.map(option =>
-    navButton(option.text, option.icon, filter.kind === option.key, () => chooseFilter({ kind: option.key }))))
+    navButton(option.text, option.icon, !search.value.trim() && filter.kind === option.key, () => chooseFilter({ kind: option.key }))))
   const tree = tagTree([...notes.values()].flatMap(note => note.tags))
   tags.hidden = !tree.length
   const tagsTitle = document.createElement('h2')
   tagsTitle.textContent = '标签'
   tags.replaceChildren(tagsTitle, ...tagButtons(tree))
-  listHeading.textContent = filter.kind === 'tag' ? `#${filter.path}` : categoryOptions.find(option => option.key === filter.kind)?.text ?? ''
+  listHeading.textContent = search.value.trim() ? '搜索结果' : filter.kind === 'tag' ? `#${filter.path}` : categoryOptions.find(option => option.key === filter.kind)?.text ?? ''
   const visible = visibleNotes()
   const rows = visible.map(note => {
     const row = document.createElement('button')
@@ -225,15 +233,95 @@ function renderNavigation() {
   if (!rows.length) {
     const empty = document.createElement('p')
     empty.className = 'list-empty'
-    empty.textContent = '暂无笔记'
+    empty.textContent = search.value.trim() ? '没有匹配的笔记' : '暂无笔记'
     noteList.replaceChildren(empty)
   } else {
     noteList.replaceChildren(...rows)
   }
 }
 
-function metadataDocument(yaml: string) {
-  return parseDocument(yaml, { strict: true, uniqueKeys: true })
+function renderProperties() {
+  const rows = propertyRows(draft?.yaml ?? '')
+  propertyList.replaceChildren(...rows.map(({ name, source }, index) => {
+    const row = document.createElement('label')
+    row.className = 'property-row'
+    const key = document.createElement('span')
+    key.textContent = name
+    const value = document.createElement('input')
+    value.value = source
+    value.spellcheck = false
+    value.addEventListener('keydown', event => {
+      if (event.isComposing) return
+      if (event.key === 'Enter') value.blur()
+    })
+    value.addEventListener('change', () => {
+      if (!draft) return
+      const next = replaceProperty(draft.yaml, index, value.value)
+      if (next === null) {
+        value.value = propertyRows(draft.yaml)[index]?.source ?? ''
+        report('属性值无效。多行值可在原始 YAML 中修改。')
+        return
+      }
+      draft.yaml = next
+      value.value = value.value.trim()
+      yamlInput.value = next
+      scheduleSave()
+    })
+    row.append(key, value)
+    return row
+  }))
+}
+
+function renderOutline() {
+  const headings = draft?.editor.outline() ?? []
+  if (!headings.length) {
+    const empty = document.createElement('p')
+    empty.textContent = '暂无标题'
+    outline.replaceChildren(empty)
+    return
+  }
+  const topLevel = Math.min(...headings.map(heading => heading.level))
+  outline.replaceChildren(...headings.map(({ label, level, pos }) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.style.setProperty('--heading-indent', `${(level - topLevel) * 12}px`)
+    button.addEventListener('click', () => {
+      outline.hidePopover()
+      draft?.editor.jumpToHeading(pos)
+    })
+    return button
+  }))
+}
+
+function updateFind(reveal: boolean) {
+  if (findBar.hidden || !draft) return
+  const { count, index } = draft.editor.find(findInput.value, findIndex, reveal)
+  findIndex = Math.max(index, 0)
+  findCount.value = findInput.value ? `${index + 1} / ${count}` : ''
+  findPrevious.disabled = findNext.disabled = count < 2
+}
+
+function openFind() {
+  if (!draft) return
+  fileMenu.hidePopover()
+  outline.hidePopover()
+  findBar.hidden = false
+  updateFind(true)
+  findInput.focus()
+  findInput.select()
+}
+
+function closeFind() {
+  findBar.hidden = true
+  draft?.editor.find('', 0, false)
+  draft?.editor.focus()
+}
+
+function editorChanged() {
+  scheduleSave()
+  if (outline.matches(':popover-open')) renderOutline()
+  updateFind(false)
 }
 
 
@@ -287,8 +375,13 @@ async function showNote(note?: Note, focus = false) {
   editorRoot.replaceChildren()
   formatting.hidePopover()
   metadata.hidden = true
-  metadataButton.setAttribute('aria-expanded', 'false')
-  metadataButton.disabled = true
+  yamlSource.open = false
+  outline.hidePopover()
+  findBar.hidden = true
+  findInput.value = ''
+  findIndex = 0
+  fileButton.disabled = true
+  outlineButton.disabled = true
   formatButton.disabled = true
   editorEmpty.hidden = Boolean(note)
   editorEmpty.textContent = '当前分类暂无笔记'
@@ -296,15 +389,19 @@ async function showNote(note?: Note, focus = false) {
   const id = library?.id
   if (!note || !id) return
   const original = splitNote(note.markdown)
-  const editor = await openEditor({ root: editorRoot, body: original.body, id, path: note.path, change: scheduleSave, report, dark: themeMode === 'dark' })
+  const editor = await openEditor({ root: editorRoot, body: original.body, id, path: note.path, change: editorChanged, report, dark: themeMode === 'dark' })
   draft = { original, note, yaml: original.yaml, editor }
   yamlInput.value = original.yaml
-  metadataButton.disabled = false
+  renderProperties()
+  metadata.hidden = false
+  fileButton.disabled = false
+  outlineButton.disabled = false
   formatButton.disabled = false
   if (focus) editor.focus()
 }
 
 async function openLibrary(next: Library, selected?: string) {
+  search.value = ''
   library = next
   notes = new Map(next.notes.map(note => [note.path, indexNote(note)]))
   filter = { kind: 'all' }
@@ -313,7 +410,7 @@ async function openLibrary(next: Library, selected?: string) {
   welcome.hidden = true
   workspace.inert = false
   report('')
-  await showNote((selected ? notes.get(selected) : undefined) ?? sortedNotes()[0])
+  await showNote((selected ? notes.get(selected) : undefined) ?? visibleNotes()[0])
   renderNavigation()
 }
 
@@ -325,16 +422,63 @@ function selectLibrary() {
   })
 }
 
-function createNote() {
+function createNote(template: 'blank' | 'blog') {
+  createMenu.hidePopover()
   void exclusive(async () => {
     if (!library || !await flush()) return
-    const note = await NotesService.create(library.id)
+    const note = template === 'blog' ? await NotesService.blogDraft(library.id) : await NotesService.create(library.id)
+    search.value = ''
     notes.set(note.path, indexNote(note))
     filter = { kind: 'all' }
     await showNote(note, true)
     renderNavigation()
   })
 }
+
+function openFileDialog(action: 'rename' | 'trash') {
+  if (!draft || busy) return
+  fileMenu.hidePopover()
+  const name = draft.note.path.split('/').pop() ?? draft.note.path
+  const rename = action === 'rename'
+  element('file-title', HTMLElement).textContent = rename ? '重命名文件' : '移到废纸篓？'
+  element('file-label', HTMLElement).textContent = rename ? '文件名' : draft.note.path
+  filename.disabled = !rename
+  filename.hidden = !rename
+  filename.value = name
+  fileConfirm.textContent = rename ? '重命名' : '移到废纸篓'
+  fileDialog.showModal()
+  if (rename) filename.setSelectionRange(0, name.replace(/\.md$/i, '').length)
+}
+
+element('file-form', HTMLFormElement).addEventListener('submit', event => {
+  event.preventDefault()
+  const rename = !filename.disabled
+  const newName = filename.value
+  fileDialog.close()
+  void exclusive(async () => {
+    if (!draft || !library || !await flush()) return
+    const { path, revision } = draft.note
+    editorRoot.inert = true
+    metadata.inert = true
+    try {
+      if (rename) {
+        const renamed = await NotesService.rename(library.id, path, revision, newName)
+        notes.delete(path)
+        notes.set(renamed.path, indexNote(renamed))
+        await showNote(renamed)
+      } else {
+        await NotesService.trash(library.id, path, revision)
+        notes.delete(path)
+        await showNote(visibleNotes()[0])
+      }
+      report('')
+      renderNavigation()
+    } finally {
+      editorRoot.inert = false
+      metadata.inert = false
+    }
+  })
+})
 
 const tools = [
   { icon: Heading2, label: '二级标题', run: () => draft?.editor.command('heading') },
@@ -361,7 +505,11 @@ for (const tool of tools) {
 element('vault-icon', HTMLElement).append(icon(FolderOpen))
 chooseLibrary.append(icon(FolderOpen), '打开笔记库…')
 buttonIcon(newNote, FilePlus2, '新建笔记（⌘N）')
-buttonIcon(metadataButton, SlidersHorizontal, '笔记属性')
+buttonIcon(fileButton, Ellipsis, '笔记文件操作')
+buttonIcon(outlineButton, ListTree, '笔记大纲')
+buttonIcon(findPrevious, ChevronUp, '上一个匹配')
+buttonIcon(findNext, ChevronDown, '下一个匹配')
+buttonIcon(findClose, X, '关闭查找')
 enablePaneResizing(workspace, {
   sidebar: element('sidebar-resizer', HTMLElement),
   list: element('list-resizer', HTMLElement),
@@ -372,21 +520,38 @@ window.setInterval(() => {
 }, 60_000)
 firstLibrary.addEventListener('click', selectLibrary)
 chooseLibrary.addEventListener('click', selectLibrary)
-newNote.addEventListener('click', createNote)
+search.addEventListener('input', renderNavigation)
+element('create-blank', HTMLButtonElement).addEventListener('click', () => createNote('blank'))
+element('create-blog', HTMLButtonElement).addEventListener('click', () => createNote('blog'))
+element('rename-note', HTMLButtonElement).addEventListener('click', () => openFileDialog('rename'))
+element('trash-note', HTMLButtonElement).addEventListener('click', () => openFileDialog('trash'))
+element('cancel-file', HTMLButtonElement).addEventListener('click', () => fileDialog.close())
 panes.addEventListener('click', () => { paneHidden = !paneHidden; setAppearance() })
 theme.addEventListener('click', () => {
   themeMode = themeMode === 'dark' ? 'light' : 'dark'
   localStorage.setItem('theme', themeMode)
   setAppearance()
 })
-metadataButton.addEventListener('click', () => {
-  metadata.hidden = !metadata.hidden
-  metadataButton.setAttribute('aria-expanded', String(!metadata.hidden))
-  if (!metadata.hidden) yamlInput.focus()
+outline.addEventListener('beforetoggle', event => {
+  if (event.newState === 'open') renderOutline()
+})
+element('open-find', HTMLButtonElement).addEventListener('click', openFind)
+findClose.addEventListener('click', closeFind)
+findPrevious.addEventListener('click', () => { findIndex--; updateFind(true) })
+findNext.addEventListener('click', () => { findIndex++; updateFind(true) })
+findInput.addEventListener('input', () => { findIndex = 0; updateFind(true) })
+findBar.addEventListener('keydown', event => {
+  if (event.isComposing) return
+  if (event.key === 'Enter' && event.target === findInput) {
+    event.preventDefault()
+    findIndex += event.shiftKey ? -1 : 1
+    updateFind(true)
+  }
 })
 yamlInput.addEventListener('input', () => {
   if (!draft) return
-  draft.yaml = yamlInput.value
+  draft.yaml = yamlInput.value.replace(/\n/g, draft.original.newline)
+  renderProperties()
   scheduleSave()
 })
 imageFile.addEventListener('change', () => {
@@ -405,11 +570,24 @@ discard.addEventListener('click', () => void exclusive(async () => {
 }))
 
 window.addEventListener('keydown', event => {
+  if (event.isComposing || fileDialog.open) return
+  if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'f' && draft) {
+    event.preventDefault()
+    event.stopPropagation()
+    openFind()
+  } else if (event.key === 'Escape' && !findBar.hidden && !document.querySelector(':popover-open')) {
+    event.preventDefault()
+    event.stopPropagation()
+    closeFind()
+  }
+}, { capture: true })
+
+window.addEventListener('keydown', event => {
   if (!event.metaKey || event.altKey || event.ctrlKey || event.repeat || event.isComposing) return
   const key = event.key.toLowerCase()
   if (key === 'n' && library) {
     event.preventDefault()
-    createNote()
+    if (!fileDialog.open) createMenu.showPopover()
   }
   if (key === 's') {
     event.preventDefault()

@@ -103,8 +103,12 @@ func (store *vault) list() ([]Note, error) {
 }
 
 func (store *vault) create() (Note, error) {
-	name := time.Now().Format("20060102-150405") + "-" + strings.ToLower(rand.Text()[:8]) + ".md"
-	if err := store.writeNew(name, nil, 0o644); err != nil {
+	return store.createWithContent(time.Now(), "")
+}
+
+func (store *vault) createWithContent(now time.Time, markdown string) (Note, error) {
+	name := now.Format("20060102-150405") + "-" + strings.ToLower(rand.Text()[:8]) + ".md"
+	if err := store.writeNew(name, []byte(markdown), 0o644); err != nil {
 		return Note{}, err
 	}
 	note, _, err := store.read(name)
@@ -124,13 +128,21 @@ func (store *vault) writeNew(name string, content []byte, mode fs.FileMode) erro
 	return nil
 }
 
-func (store *vault) save(name, revision, markdown string) (Note, error) {
+func (store *vault) checkRevision(name, revision string) (Note, fs.FileMode, error) {
 	current, mode, err := store.read(name)
 	if err != nil {
-		return Note{}, err
+		return Note{}, 0, err
 	}
 	if revision != current.Revision {
-		return Note{}, errors.New("文件已在其他应用中修改，当前编辑未写入。可复制当前内容后重新打开笔记库。")
+		return Note{}, 0, errors.New("文件已在其他应用中修改，当前编辑未写入。可复制当前内容后重新打开笔记库。")
+	}
+	return current, mode, nil
+}
+
+func (store *vault) save(name, revision, markdown string) (Note, error) {
+	current, mode, err := store.checkRevision(name, revision)
+	if err != nil {
+		return Note{}, err
 	}
 	if markdown == current.Markdown {
 		return current, nil

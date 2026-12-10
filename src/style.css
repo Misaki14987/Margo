@@ -7,6 +7,11 @@
   --bg-editor: #FFFFFF;
   --bg-hover: #EEF0F2;
   --bg-selected: #F3F5F7;
+  --text-selection: #ADCBF7;
+  --find-match: #F7E0A1;
+  --find-current: #EFB64D;
+  --scroll-thumb: #919198;
+  --scroll-thumb-active: #63636A;
   --text: #333333;
   --text-secondary: #888888;
   --text-muted: #B0B0B0;
@@ -25,6 +30,11 @@
   --bg-editor: #141415;
   --bg-hover: #2A2B2E;
   --bg-selected: #2C2D31;
+  --text-selection: #385B8C;
+  --find-match: #685022;
+  --find-current: #856324;
+  --scroll-thumb: #777780;
+  --scroll-thumb-active: #A2A2AC;
   --text: #E8E8EA;
   --text-secondary: #9A9A9E;
   --text-muted: #6E6E73;
@@ -50,7 +60,13 @@ button, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; text-align: inherit; cursor: pointer; }
 button:disabled { opacity: .42; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-::selection { background: var(--accent-soft); color: var(--text); }
+::selection { background: var(--text-selection); color: var(--text); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-active); }
 
 .workspace {
   display: grid;
@@ -129,7 +145,8 @@ button:disabled { opacity: .42; cursor: default; }
   color: var(--text-secondary);
 }
 .icon-button:hover:enabled { background: var(--bg-hover); color: var(--text); }
-.sidebar-content { flex: 1; min-height: 0; overflow: auto; padding: 9px 11px 16px; }
+.sidebar-content, .note-list { margin-inline-end: 8px; }
+.sidebar-content { flex: 1; min-height: 0; overflow: auto; padding: 9px 3px 16px 11px; }
 .vault-identity {
   display: flex;
   align-items: center;
@@ -174,7 +191,7 @@ button:disabled { opacity: .42; cursor: default; }
   white-space: nowrap;
 }
 
-.note-list { overflow: auto; padding: 3px 10px 16px; }
+.note-list { overflow: auto; padding: 3px 2px 16px 10px; }
 .note-row {
   display: flex;
   flex-direction: column;
@@ -229,7 +246,22 @@ button:disabled { opacity: .42; cursor: default; }
 .document { width: min(100%, 800px); min-height: 100%; margin-inline: auto; padding: 38px clamp(23px, 4.5vw, 72px) 64px; }
 .editor-empty { padding-block: 44px; font-size: 15px; color: var(--text-secondary); }
 .metadata { margin-bottom: 24px; }
-.metadata label { display: block; margin-bottom: 6px; color: var(--text-secondary); font-size: 12px; }
+.metadata h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.property-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 30%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.property-row span { color: var(--text-secondary); overflow-wrap: anywhere; }
+.metadata .property-row input { width: 100%; border-color: transparent; background: transparent; }
+.metadata .property-row input:hover { background: var(--bg-hover); }
+.metadata details { margin-top: 8px; }
+.metadata summary { width: fit-content; cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+.metadata details[open] summary { margin-bottom: 6px; }
 .metadata textarea {
   display: block;
   width: 100%;
@@ -257,7 +289,7 @@ button:disabled { opacity: .42; cursor: default; }
   --crepe-color-secondary: var(--accent-soft);
   --crepe-color-on-secondary: var(--text);
   --crepe-color-hover: var(--bg-hover);
-  --crepe-color-selected: var(--bg-selected);
+  --crepe-color-selected: var(--text-selection);
   --crepe-color-inline-code: var(--text);
   --crepe-color-error: var(--accent);
   --crepe-font-title: var(--ui-font);
@@ -307,3 +339,71 @@ button:disabled { opacity: .42; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .workspace { transition: none; }
 }
+
+#library-search, .note-find input, .property-row input, #filename {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-editor);
+}
+#library-search { margin: 0 12px 8px; font-size: 13px; }
+
+.action-menu {
+  position: fixed;
+  inset: 48px 18px auto auto;
+  max-width: min(340px, 95vw);
+  max-height: min(400px, 65vh);
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-editor);
+  color: var(--text);
+  box-shadow: 0 4px 16px #0002;
+}
+.action-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.action-menu button:hover { background: var(--bg-hover); }
+#create-menu { inset: 48px auto auto calc(var(--sidebar-width, 188px) + var(--list-width, 280px) - 144px); }
+#outline { inset-inline-end: 82px; }
+.outline button { padding-inline-start: calc(10px + var(--heading-indent)); }
+.outline p { margin: 6px 10px; font-size: 13px; color: var(--text-secondary); }
+
+#file-dialog {
+  width: min(380px, 90vw);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-editor);
+  color: var(--text);
+}
+#file-dialog::backdrop { background: #0006; }
+#file-title { margin: 0 0 12px; font-size: 17px; }
+#file-label { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
+#filename { width: 100%; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dialog-buttons button { padding: 6px 10px; border-radius: 6px; background: var(--bg-hover); }
+
+.note-find {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 18px 7px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.note-find input { width: min(220px, 55%); }
+.note-find output { min-width: 58px; padding-inline: 4px; text-align: center; color: var(--text-secondary); }
+.find-match { background: var(--find-match); }
+.find-current { background: var(--find-current); }
