@@ -27,10 +27,10 @@
     <section class="editor-pane" aria-label="编辑区">
       <header class="toolbar editor-toolbar">
         <button id="toggle-panes" class="icon-button" type="button"></button>
-        <span class="toolbar-divider"></span>
-        <div id="formatting" class="formatting" role="group" aria-label="格式工具"></div>
         <div class="toolbar-end">
           <span id="save-status" role="status"></span>
+          <button id="toggle-format" class="icon-button" type="button" popovertarget="formatting" title="格式" aria-label="格式">Aa</button>
+          <div id="formatting" class="formatting" popover role="group" aria-label="格式工具"></div>
           <button id="toggle-metadata" class="icon-button" type="button" aria-controls="metadata" title="笔记属性" aria-label="笔记属性"></button>
           <button id="toggle-theme" class="icon-button" type="button"></button>
         </div>
@@ -43,11 +43,10 @@
       </div>
       <div id="editor-scroll" class="editor-scroll">
         <div class="document">
-          <details id="metadata" class="metadata" hidden>
-            <summary>笔记属性 <span id="metadata-keys"></span></summary>
-            <label for="yaml">YAML</label>
+          <section id="metadata" class="metadata" hidden aria-label="笔记属性">
+            <label for="yaml">笔记属性 · YAML</label>
             <textarea id="yaml" spellcheck="false" rows="4" placeholder="例如 status: draft"></textarea>
-          </details>
+          </section>
           <div id="editor"></div>
           <div id="editor-empty" class="editor-empty" hidden></div>
         </div>

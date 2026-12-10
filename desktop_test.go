@@ -122,6 +122,25 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 		return err
 	}
 	log.Print("desktop: library, YAML, relative image, inline and block KaTeX")
+	quiet, err := page.Eval(`
+		const visible = el => el.getClientRects().length > 0;
+		return ![...document.querySelectorAll('#formatting button')].some(visible)
+			&& !visible(document.querySelector('#metadata'));
+	`)
+	if err != nil || quiet != true {
+		return fmt.Errorf("format controls or note properties visible before opening: %v, %v", quiet, err)
+	}
+	controls, err := page.Eval(`
+		const trigger = document.querySelector('#toggle-format');
+		trigger.click();
+		const commands = [...document.querySelectorAll('#formatting button')];
+		const available = commands.length === 6 && commands.every(button => button.getClientRects().length);
+		trigger.click();
+		return available && commands.every(button => !button.getClientRects().length);
+	`)
+	if err != nil || controls != true {
+		return fmt.Errorf("opening and closing format commands: %v, %v", controls, err)
+	}
 	if err := captureThemes(window, output); err != nil {
 		return err
 	}
@@ -147,6 +166,7 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 	ready, err = page.Eval(`
 		document.querySelector('#toggle-metadata').click();
 		const metadata = document.querySelector('#yaml');
+		if (!metadata.getClientRects().length) return false;
 		metadata.value = '类型: 野外记录\n状态: 已核对';
 		metadata.dispatchEvent(new Event('input', {bubbles: true}));
 		return await flushNotes();

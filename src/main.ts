@@ -1,5 +1,5 @@
 import { Bold, CodeXml, createElement, FileText, FolderOpen, Hash, Heading2, ImagePlus, Italic, ListTodo, Moon, PanelLeftClose, PanelLeftOpen, Sigma, SlidersHorizontal, Sun, Tags, FilePlus2 } from 'lucide'
-import { isMap, parseDocument } from 'yaml'
+import { parseDocument } from 'yaml'
 import { errorMessage, openEditor, type NoteEditor } from './editor'
 import { joinNote, matchesTag, noteSummary, splitNote, tagTree, type NoteParts, type TagBranch } from './markdown'
 import { NotesService, type Library, type Note } from './mygo'
@@ -38,14 +38,14 @@ const newNote = element('new-note', HTMLButtonElement)
 const panes = element('toggle-panes', HTMLButtonElement)
 const theme = element('toggle-theme', HTMLButtonElement)
 const metadataButton = element('toggle-metadata', HTMLButtonElement)
+const formatButton = element('toggle-format', HTMLButtonElement)
 const formatting = element('formatting', HTMLElement)
 const imageFile = element('image-file', HTMLInputElement)
 const editorRoot = element('editor', HTMLElement)
 const editorEmpty = element('editor-empty', HTMLElement)
 const editorScroll = element('editor-scroll', HTMLElement)
-const metadata = element('metadata', HTMLDetailsElement)
+const metadata = element('metadata', HTMLElement)
 const yamlInput = element('yaml', HTMLTextAreaElement)
-const metadataKeys = element('metadata-keys', HTMLElement)
 const saveStatus = element('save-status', HTMLElement)
 const feedback = element('feedback', HTMLElement)
 const feedbackText = element('feedback-text', HTMLElement)
@@ -235,10 +235,6 @@ function metadataDocument(yaml: string) {
   return parseDocument(yaml, { strict: true, uniqueKeys: true })
 }
 
-function updateMetadataKeys(yaml: string) {
-  const content = metadataDocument(yaml).contents
-  metadataKeys.textContent = isMap(content) ? content.items.slice(0, 4).map(item => String(item.key)).join(' · ') : ''
-}
 
 function scheduleSave() {
   window.clearTimeout(editTimer)
@@ -288,11 +284,11 @@ async function showNote(note?: Note, focus = false) {
   if (draft) await draft.editor.destroy()
   draft = null
   editorRoot.replaceChildren()
-  metadata.open = false
+  formatting.hidePopover()
   metadata.hidden = true
   metadataButton.setAttribute('aria-expanded', 'false')
   metadataButton.disabled = true
-  formatting.inert = true
+  formatButton.disabled = true
   editorEmpty.hidden = Boolean(note)
   editorEmpty.textContent = '当前分类暂无笔记'
   editorScroll.scrollTop = 0
@@ -302,10 +298,8 @@ async function showNote(note?: Note, focus = false) {
   const editor = await openEditor({ root: editorRoot, body: original.body, id, path: note.path, change: scheduleSave, report, dark: themeMode === 'dark' })
   draft = { original, note, yaml: original.yaml, editor }
   yamlInput.value = original.yaml
-  updateMetadataKeys(original.yaml)
-  metadata.hidden = !original.header
   metadataButton.disabled = false
-  formatting.inert = false
+  formatButton.disabled = false
   if (focus) editor.focus()
 }
 
@@ -356,7 +350,10 @@ for (const tool of tools) {
   button.type = 'button'
   buttonIcon(button, tool.icon, tool.label)
   button.addEventListener('mousedown', event => event.preventDefault())
-  button.addEventListener('click', tool.run)
+  button.addEventListener('click', event => {
+    formatting.hidePopover()
+    tool.run(event)
+  })
   formatting.append(button)
 }
 
@@ -378,14 +375,13 @@ theme.addEventListener('click', () => {
   setAppearance()
 })
 metadataButton.addEventListener('click', () => {
-  metadata.hidden = false
-  metadata.open = !metadata.open
+  metadata.hidden = !metadata.hidden
+  metadataButton.setAttribute('aria-expanded', String(!metadata.hidden))
+  if (!metadata.hidden) yamlInput.focus()
 })
-metadata.addEventListener('toggle', () => metadataButton.setAttribute('aria-expanded', String(metadata.open)))
 yamlInput.addEventListener('input', () => {
   if (!draft) return
   draft.yaml = yamlInput.value
-  updateMetadataKeys(draft.yaml)
   scheduleSave()
 })
 imageFile.addEventListener('change', () => {
