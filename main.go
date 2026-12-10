@@ -12,8 +12,9 @@ import (
 	"github.com/egoist/mygo"
 )
 
+const appName = "Margo"
+
 func main() {
-	mygo.App.SetName("墨记")
 	config, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
@@ -32,13 +33,14 @@ func main() {
 }
 
 func runApp(service *NotesService, onWindow func(*mygo.Window)) error {
+	mygo.App.SetName(appName)
 	mygo.Protocol.HandleFunc("note-image", service.serveImage)
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu}, {Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu}, {Role: mygo.RoleWindowMenu},
 	}))
 	mygo.App.WhenReady(func() {
 		window := mygo.NewWindow(mygo.WindowOptions{
-			Title: "墨记", URL: "/", Width: 1280, Height: 800, MinWidth: 960, MinHeight: 640,
+			Title: appName, URL: "/", Width: 1280, Height: 800, MinWidth: 960, MinHeight: 640,
 			TitleBarStyle: mygo.TitleBarHiddenInset, BackgroundColor: "light-dark(#FFFFFF, #141415)",
 		})
 		window.Page().OnWillNavigate(func(event *mygo.NavigateEvent) {

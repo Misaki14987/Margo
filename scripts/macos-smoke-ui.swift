@@ -31,22 +31,88 @@ func press(_ pid: pid_t, _ code: CGKeyCode, _ flags: CGEventFlags = [], _ text: 
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count >= 3, let pid = pid_t(arguments[1]) else { fail("Expected PID and a directory or --capture path") }
+guard arguments.count >= 3, let pid = pid_t(arguments[1]) else {
+    fail("Expected PID and a directory, --capture path, or --branding path")
+}
 
-if arguments.count == 4 && arguments[2] == "--capture" {
+func captureWindow(_ path: String, about: Bool = false) throws {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     guard let window = windows.first(where: {
-        $0[kCGWindowOwnerPID as String] as? Int32 == pid && $0[kCGWindowLayer as String] as? Int == 0
+        guard $0[kCGWindowOwnerPID as String] as? Int32 == pid else { return false }
+        let bounds = $0[kCGWindowBounds as String] as? [String: CGFloat]
+        if about, let width = bounds?["Width"], let height = bounds?["Height"] {
+            return (100..<600).contains(width) && (80..<600).contains(height)
+        }
+        return $0[kCGWindowLayer as String] as? Int == 0
     }), let id = window[kCGWindowNumber as String] as? Int else { fail("Smoke window was not found") }
     let capture = Process()
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    capture.arguments = ["-x", "-o", "-l", String(id), arguments[3]]
+    capture.arguments = ["-x", "-o", "-l", String(id), path]
     try capture.run()
     capture.waitUntilExit()
-    exit(capture.terminationStatus)
+    guard capture.terminationStatus == 0 else { fail("Window capture failed") }
 }
 
 let application = AXUIElementCreateApplication(pid)
+if arguments.count == 4 && arguments[2] == "--capture" {
+    try captureWindow(arguments[3])
+    exit(0)
+}
+
+if arguments.count == 4 && arguments[2] == "--branding" {
+    func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
+    func title(_ element: AXUIElement) -> String {
+        attribute(element, kAXTitleAttribute) as? String ?? ""
+    }
+
+    func containsName(_ element: AXUIElement, depth: Int) -> Bool {
+        if title(element) == "Margo" || attribute(element, kAXValueAttribute) as? String == "Margo" {
+            return true
+        }
+        return depth > 0 && children(element).contains { containsName($0, depth: depth - 1) }
+    }
+
+    guard let running = NSRunningApplication(processIdentifier: pid), running.localizedName == "Margo" else {
+        fail("Running application name is not Margo")
+    }
+    running.activate(options: [])
+    for _ in 0..<100 {
+        let windows = attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if let mainWindow = windows.first, title(mainWindow) == "Margo",
+           let rawMenuBar = attribute(application, kAXMenuBarAttribute) {
+            let menuBar = rawMenuBar as! AXUIElement
+            let menus = children(menuBar)
+            guard let appMenu = menus.first(where: { title($0) == "Margo" }) else {
+                fail("Application menu title was not Margo: \(menus.map(title))")
+            }
+            let items = children(appMenu).flatMap(children)
+            let labels = items.map(title)
+            let brandedItems = items.filter { title($0).contains("Margo") }
+            guard let about = brandedItems.first, brandedItems.count >= 3 else {
+                fail("Expected About, Hide and Quit to use Margo: \(labels)")
+            }
+            guard AXUIElementPerformAction(about, kAXPressAction as CFString) == .success else {
+                fail("Unable to open the About panel")
+            }
+            for _ in 0..<50 {
+                let updated = attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+                if updated.contains(where: { !CFEqual($0, mainWindow) && containsName($0, depth: 4) }) {
+                    try captureWindow(arguments[3], about: true)
+                    print("Verified window title, application name, menu bar, \(brandedItems.map(title)), and About panel")
+                    exit(0)
+                }
+                usleep(100_000)
+            }
+            fail("About panel did not display Margo")
+        }
+        usleep(100_000)
+    }
+    fail("Margo window title was not found")
+}
+
 for _ in 0..<100 {
     let windows = attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
     let children = windows.flatMap { attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }

@@ -47,7 +47,6 @@ func desktopSmoke(output string) error {
 		return err
 	}
 	service := &NotesService{settings: filepath.Join(work, "preferences.json")}
-	mygo.App.SetName("Bear Markdown Smoke")
 	mygo.SetFrontend(os.DirFS("dist"))
 	mygo.Bind(service)
 	result := make(chan error, 1)
@@ -90,6 +89,10 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 	page := window.Page()
 	if err := awaitPage(page, "typeof flushNotes === 'function' && !document.querySelector('#first-library').disabled && !document.querySelector('#welcome').hidden"); err != nil {
 		return err
+	}
+	branding, err := page.Eval(`return document.title + ' / ' + document.querySelector('#vault-name').textContent`)
+	if err != nil || branding != "Margo / Margo" {
+		return fmt.Errorf("welcome branding: got %v, want Margo / Margo: %v", branding, err)
 	}
 	if picker := os.Getenv("BEAR_SMOKE_PICKER"); picker != "" {
 		if _, err := page.Eval("document.querySelector('#first-library').click()"); err != nil {
