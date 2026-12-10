@@ -54,7 +54,14 @@ func desktopSmoke(output string) error {
 	defer fuse.Stop()
 	err = runApp(service, func(window *mygo.Window) {
 		go func() {
-			if err := checkDesktop(window, service, directory, output); err != nil {
+			check := func() error { return checkDesktop(window, service, directory, output) }
+			if os.Getenv("BEAR_SMOKE_RESTORE") != "" {
+				check = func() error {
+					// The welcome screen leaves the workspace inert but laid out.
+					return awaitPage(window.Page(), "typeof flushNotes === 'function' && ("+restoredPaneWidths+")")
+				}
+			}
+			if err := check(); err != nil {
 				log.Fatal(err)
 			}
 			result <- nil
@@ -66,6 +73,10 @@ func desktopSmoke(output string) error {
 	}
 	select {
 	case err := <-result:
+		if os.Getenv("BEAR_SMOKE_RESTORE") != "" {
+			log.Print("desktop: restored both pane widths in a new process")
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -84,6 +95,9 @@ func desktopSmoke(output string) error {
 		return fmt.Errorf("desktop app quit before checks finished")
 	}
 }
+
+const restoredPaneWidths = `Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 280) < 1 &&
+	Math.abs(document.querySelector('#notes-pane').getBoundingClientRect().width - 380) < 1`
 
 func checkDesktop(window *mygo.Window, service *NotesService, directory, output string) error {
 	page := window.Page()
@@ -141,7 +155,7 @@ func checkDesktop(window *mygo.Window, service *NotesService, directory, output 
 	if err != nil || controls != true {
 		return fmt.Errorf("opening and closing format commands: %v, %v", controls, err)
 	}
-	if err := captureThemes(window, output); err != nil {
+	if err := checkPaneResizing(window, output); err != nil {
 		return err
 	}
 	ready, err := page.Eval(`
@@ -242,6 +256,143 @@ func awaitPage(page *mygo.Page, expression string) error {
 	return fmt.Errorf("webview assertion: %s (last error: %v)", expression, lastErr)
 }
 
+func checkPaneResizing(window *mygo.Window, output string) error {
+	page := window.Page()
+	ready, err := page.Eval(`
+		const handles = [...document.querySelectorAll('[role="separator"]')];
+		return handles.length === 2 && handles.every(handle => handle.getBoundingClientRect().width >= 6);
+	`)
+	if err != nil || ready != true {
+		return fmt.Errorf("two visible resize handles: %v, %v", ready, err)
+	}
+	window.SetContentSize(1280, 800)
+	if err := awaitPage(page, "innerWidth === 1280"); err != nil {
+		return err
+	}
+	if err := captureThemes(window, output); err != nil {
+		return err
+	}
+
+	ready, err = page.Eval(`
+		const press = (id, key, shiftKey = false) => document.getElementById(id)
+			.dispatchEvent(new KeyboardEvent('keydown', {key, shiftKey, cancelable: true}));
+		press('sidebar-resizer', 'End');
+		press('list-resizer', 'End');
+		await new Promise(resolve => setTimeout(resolve, 250));
+		const width = selector => document.querySelector(selector).getBoundingClientRect().width;
+		const capped = width('#sidebar') === 360 && width('#notes-pane') === 480 && width('.editor-pane') >= 400;
+		press('sidebar-resizer', 'Home');
+		press('list-resizer', 'Home');
+		await new Promise(resolve => setTimeout(resolve, 250));
+		const minimums = width('#sidebar') === 168 && width('#notes-pane') === 220;
+		return capped && minimums;
+	`)
+	if err != nil || ready != true {
+		return fmt.Errorf("pane limits: %v, %v", ready, err)
+	}
+	if helper := os.Getenv("BEAR_SMOKE_CAPTURE"); helper != "" {
+		for _, move := range []struct {
+			handle string
+			delta  int
+		}{
+			{"sidebar-resizer", 136}, {"sidebar-resizer", -24},
+			{"list-resizer", 184}, {"list-resizer", -24},
+		} {
+			if err := dragPane(page, helper, move.handle, move.delta); err != nil {
+				return err
+			}
+		}
+		log.Print("desktop: dragged both pane separators in both directions")
+	} else {
+		_, err := page.Eval(`
+			const grow = (id, count, shiftKey) => {
+				const handle = document.getElementById(id);
+				for (let i = 0; i < count; i++) {
+					handle.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey}));
+				}
+			};
+			grow('sidebar-resizer', 3, true);
+			grow('sidebar-resizer', 2, false);
+			grow('list-resizer', 5, true);
+		`)
+		if err != nil {
+			return err
+		}
+	}
+	if err := awaitPage(page, restoredPaneWidths); err != nil {
+		return err
+	}
+
+	window.SetContentSize(960, 640)
+	if err := awaitPage(page, "innerWidth === 960 && document.querySelector('.editor-pane').getBoundingClientRect().width === 400"); err != nil {
+		return err
+	}
+	window.SetContentSize(1280, 800)
+	if err := awaitPage(page, restoredPaneWidths); err != nil {
+		return err
+	}
+	if _, err := page.Eval("document.querySelector('#toggle-panes').click()"); err != nil {
+		return err
+	}
+	if err := awaitPage(page, `document.querySelector('#sidebar').getBoundingClientRect().width === 0 &&
+		document.querySelector('#notes-pane').getBoundingClientRect().width === 0 &&
+		[...document.querySelectorAll('[role="separator"]')].every(handle => !handle.getClientRects().length)`); err != nil {
+		return err
+	}
+	if _, err := page.Eval("document.querySelector('#toggle-panes').click()"); err != nil {
+		return err
+	}
+	if err := awaitPage(page, restoredPaneWidths); err != nil {
+		return err
+	}
+
+	if _, err := page.Eval(`
+		await document.fonts.ready;
+		await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+	`); err != nil {
+		return err
+	}
+	if err := captureDesktop(window, filepath.Join(output, "macos-resized.png")); err != nil {
+		return err
+	}
+
+	if _, err := page.Eval("document.documentElement.dataset.beforeReload = 'true'"); err != nil {
+		return err
+	}
+	page.Reload()
+	if err := awaitPage(page, "!document.documentElement.dataset.beforeReload && document.querySelector('.formula-inline button') && ("+restoredPaneWidths+")"); err != nil {
+		return err
+	}
+	log.Print("desktop: pane limits, editor width, collapse, expand and reload")
+	return nil
+}
+
+func dragPane(page *mygo.Page, helper, id string, delta int) error {
+	script := fmt.Sprintf(`
+		const separator = document.getElementById(%q);
+		const handle = separator.getBoundingClientRect();
+		const pane = document.getElementById(separator.getAttribute('aria-controls')).getBoundingClientRect();
+		return [Math.round(handle.x + handle.width / 2), Math.round(handle.y + 70), Math.round(pane.width)].join(' ');
+	`, id)
+	value, err := page.Eval(script)
+	coords, ok := value.(string)
+	fields := strings.Fields(coords)
+	if err != nil || !ok || len(fields) != 3 {
+		return fmt.Errorf("resize handle geometry: %v, %v", value, err)
+	}
+	width, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return err
+	}
+	if logs, err := exec.Command(helper, strconv.Itoa(os.Getpid()), "--drag", fields[0], fields[1], strconv.Itoa(delta)).CombinedOutput(); err != nil {
+		return fmt.Errorf("native drag on %s: %w: %s", id, err, logs)
+	}
+	return awaitPage(page, fmt.Sprintf(`
+		Math.abs(document.getElementById(document.getElementById(%q).getAttribute('aria-controls'))
+			.getBoundingClientRect().width - %d) < 1
+	`, id, width+delta))
+}
+
 func captureThemes(window *mygo.Window, output string) error {
 	for _, theme := range []string{"light", "dark"} {
 		quoted, _ := json.Marshal(theme)
@@ -254,22 +405,25 @@ func captureThemes(window *mygo.Window, output string) error {
 		if err != nil || ready != true {
 			return fmt.Errorf("set theme %s: %v, %v", theme, ready, err)
 		}
-		path := filepath.Join(output, "macos-"+theme+".png")
-		if capture := os.Getenv("BEAR_SMOKE_CAPTURE"); capture != "" {
-			if logs, err := exec.Command(capture, strconv.Itoa(os.Getpid()), "--capture", path).CombinedOutput(); err != nil {
-				return fmt.Errorf("capture window: %w: %s", err, logs)
-			}
-			continue
-		}
-		data, err := window.CapturePage()
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, data, 0o644); err != nil {
+		if err := captureDesktop(window, filepath.Join(output, "macos-"+theme+".png")); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func captureDesktop(window *mygo.Window, path string) error {
+	if capture := os.Getenv("BEAR_SMOKE_CAPTURE"); capture != "" {
+		if logs, err := exec.Command(capture, strconv.Itoa(os.Getpid()), "--capture", path).CombinedOutput(); err != nil {
+			return fmt.Errorf("capture window: %w: %s", err, logs)
+		}
+		return nil
+	}
+	data, err := window.CapturePage()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 func checkUploads(window *mygo.Window, directory string) error {

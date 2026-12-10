@@ -3,6 +3,7 @@ import { parseDocument } from 'yaml'
 import { errorMessage, openEditor, type NoteEditor } from './editor'
 import { joinNote, matchesTag, noteSummary, splitNote, tagTree, type NoteParts, type TagBranch } from './markdown'
 import { NotesService, type Library, type Note } from './mygo'
+import { enablePaneResizing } from './pane-layout'
 import './style.css'
 
 type Filter = { kind: 'all' | 'untagged' | 'todo' } | { kind: 'tag'; path: string }
@@ -361,6 +362,10 @@ element('vault-icon', HTMLElement).append(icon(FolderOpen))
 chooseLibrary.append(icon(FolderOpen), '打开笔记库…')
 buttonIcon(newNote, FilePlus2, '新建笔记（⌘N）')
 buttonIcon(metadataButton, SlidersHorizontal, '笔记属性')
+enablePaneResizing(workspace, {
+  sidebar: element('sidebar-resizer', HTMLElement),
+  list: element('list-resizer', HTMLElement),
+})
 setAppearance()
 window.setInterval(() => {
   for (const time of noteList.querySelectorAll('time')) time.textContent = relativeDate(Date.parse(time.dateTime))

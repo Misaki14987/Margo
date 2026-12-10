@@ -35,7 +35,7 @@ guard arguments.count >= 3, let pid = pid_t(arguments[1]) else {
     fail("Expected PID and a directory, --capture path, or --branding path")
 }
 
-func captureWindow(_ path: String, about: Bool = false) throws {
+func windowInfo(about: Bool = false) -> [String: Any] {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     guard let window = windows.first(where: {
         guard $0[kCGWindowOwnerPID as String] as? Int32 == pid else { return false }
@@ -44,13 +44,44 @@ func captureWindow(_ path: String, about: Bool = false) throws {
             return (100..<600).contains(width) && (80..<600).contains(height)
         }
         return $0[kCGWindowLayer as String] as? Int == 0
-    }), let id = window[kCGWindowNumber as String] as? Int else { fail("Smoke window was not found") }
+    }) else { fail("Smoke window was not found") }
+    return window
+}
+
+func captureWindow(_ path: String, about: Bool = false) throws {
+    guard let id = windowInfo(about: about)[kCGWindowNumber as String] as? Int else {
+        fail("Smoke window has no identifier")
+    }
     let capture = Process()
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     capture.arguments = ["-x", "-o", "-l", String(id), path]
     try capture.run()
     capture.waitUntilExit()
     guard capture.terminationStatus == 0 else { fail("Window capture failed") }
+}
+
+if arguments.count == 6 && arguments[2] == "--drag",
+   let x = Double(arguments[3]), let y = Double(arguments[4]), let delta = Double(arguments[5]) {
+    guard let bounds = windowInfo()[kCGWindowBounds as String] as? [String: CGFloat],
+          let left = bounds["X"], let top = bounds["Y"] else { fail("Smoke window has no bounds") }
+    NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+    usleep(250_000)
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        fail("Smoke app is no longer frontmost")
+    }
+    func mouse(_ type: CGEventType, _ offset: Double) {
+        let location = CGPoint(x: left + x + offset, y: top + y)
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: .left) else {
+            fail("Unable to create mouse event")
+        }
+        event.post(tap: .cghidEventTap)
+        usleep(35_000)
+    }
+    mouse(.mouseMoved, 0)
+    mouse(.leftMouseDown, 0)
+    for step in 1...8 { mouse(.leftMouseDragged, delta * Double(step) / 8) }
+    mouse(.leftMouseUp, delta)
+    exit(0)
 }
 
 let application = AXUIElementCreateApplication(pid)

@@ -2,6 +2,22 @@
 
 Margo 是 macOS 本地 Markdown 笔记应用。自选笔记库里的 UTF-8 `.md` 文件是笔记的唯一真相源。
 
+## 三栏宽度调整 · 2026-12-10
+
+Margo 的两条分隔条支持左右拖动。分类栏宽度为 168 至 360 CSS px，笔记列表为 220 至 480 CSS px。窗口宽度不足时会压缩左侧栏的可用宽度，使编辑区在 macOS 支持的窗口尺寸下至少保留 400 CSS px。收起左侧两栏后，展开即恢复先前宽度。分隔条也支持方向键、Home 和 End。
+
+Margo 在拖动结束或使用键盘调宽后保存宽度。缩小窗口只改变显示宽度，窗口放大后恢复所保存的宽度。
+
+| 检查 | 结果 |
+| --- | --- |
+| TDD | 改动前用 WKWebView 检查两条可见分隔条，失败信息为 `two visible resize handles: false`。改动后通过。 |
+| 原生拖动 | 用 macOS 鼠标事件将两条分隔条分别向左和向右拖动，并读取实际栏宽。验证两栏的最小和最大宽度，以及 960 px 窗口下编辑区仍有 400 px。 |
+| 收起和恢复 | 在原生窗口中验证收起、展开、缩窄后放大、重载页面。退出临时测试应用后启动新进程，两栏恢复为拖好的 280 px 和 380 px。 |
+| 格式与属性 | 原生冒烟验证右上角 Aa 展开六个命令，笔记属性可打开 YAML 并保存。原有公式、图片与退出保存用例通过。 |
+| 本地构建与启动 | `bun test` 三项通过，`go test -race ./...`、`go vet ./...`、`bun run build` 和应用包签名检查均通过。启动同一构建产物的隔离副本，通过辅助功能确认进程显示名、窗口、菜单和关于面板均为 Margo。 |
+
+截图来自载入同一临时笔记库的 macOS 原生窗口。[浅色](docs/macos-light.png) · [深色](docs/macos-dark.png) · [拖动至 280 px 和 380 px 后](docs/macos-resized.png)。
+
 ## 视觉重做 · 2026-12-10
 
 对照 Bear 的三栏参考图，Margo 将阅读区留给笔记标题和正文。右上角的 `Aa` 按需展开原有六个格式命令，旁边的属性按钮可打开或收起 YAML 编辑区。浅色和深色主题都使用炭灰侧栏、灰色选中底和单色图标。笔记列表取消红色选中线，减淡分隔线，增加条目内边距和正文行距。
@@ -62,3 +78,19 @@ BEAR_DESKTOP_SMOKE="$PWD/docs" BEAR_SMOKE_PICKER="$smoke_ui" \
 只设置 `BEAR_DESKTOP_SMOKE` 时，测试通过目录选择器和应用共用的 Go 方法装载临时库，并用 WKWebView 截图。
 
 对已启动的打包应用，可用 `"$smoke_ui" "$app_pid" --branding "$PWD/docs/macos-about.png"` 检查原生命名并截图，其中 `app_pid` 为 Margo 的进程号。
+
+要复现鼠标拖动和跨进程恢复，用唯一的应用标识创建临时测试包，再依次运行两次。先完成上面的构建，并从仓库根目录运行。
+
+```sh
+margo_smoke_dir=$(mktemp -d)
+margo_smoke_app="$margo_smoke_dir/Margo.app"
+margo_smoke_exe="$margo_smoke_app/Contents/MacOS/Margo"
+mkdir -p "$margo_smoke_app/Contents/MacOS"
+cp build/darwin-arm64/Margo.app/Contents/Info.plist "$margo_smoke_app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleIdentifier local.margo.smoke.$(uuidgen)" "$margo_smoke_app/Contents/Info.plist"
+go test -c -o "$margo_smoke_exe" .
+codesign -s - "$margo_smoke_app"
+swiftc scripts/macos-smoke-ui.swift -o "$margo_smoke_dir/ui"
+BEAR_DESKTOP_SMOKE="$margo_smoke_dir/screenshots" BEAR_SMOKE_CAPTURE="$margo_smoke_dir/ui" "$margo_smoke_exe" -test.run '^$' -test.v
+BEAR_DESKTOP_SMOKE="$margo_smoke_dir/screenshots" BEAR_SMOKE_RESTORE=1 "$margo_smoke_exe" -test.run '^$' -test.v
+```

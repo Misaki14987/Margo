@@ -37,8 +37,6 @@
 :root {
   --ui-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
   --mono-font: "SF Mono", Menlo, monospace;
-  --sidebar-width: clamp(188px, 17vw, 224px);
-  --list-width: clamp(280px, 25vw, 320px);
   --toolbar-height: 56px;
   font-family: var(--ui-font);
   background: var(--bg-editor);
@@ -56,14 +54,35 @@ button:disabled { opacity: .42; cursor: default; }
 
 .workspace {
   display: grid;
-  grid-template-columns: var(--sidebar-width) var(--list-width) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 188px) var(--list-width, 280px) minmax(0, 1fr);
   height: 100vh;
   transition: grid-template-columns 200ms ease;
 }
 .workspace.panes-hidden { grid-template-columns: 0px 0px minmax(0, 1fr); }
 .sidebar, .notes-pane, .editor-pane { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.sidebar, .notes-pane { border-inline-end: 1px solid var(--border); }
+.sidebar, .notes-pane {
+  position: relative;
+  border-inline-end: 1px solid var(--border);
+}
+.pane-resizer {
+  position: absolute;
+  z-index: 1;
+  inset: var(--toolbar-height) 0 0 auto;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  --app-region: no-drag;
+}
+.pane-resizer:is(:hover, :focus-visible, :active) {
+  box-shadow: inset -2px 0 var(--accent);
+}
+.workspace.resizing-panes {
+  transition: none;
+  cursor: col-resize;
+  user-select: none;
+}
 .workspace.panes-hidden :is(.sidebar, .notes-pane) { border-inline-end-width: 0; }
+.workspace.panes-hidden .pane-resizer { display: none; }
 .sidebar {
   background: var(--bg-sidebar);
   color: #eeeeed;
