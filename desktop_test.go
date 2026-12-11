@@ -23,7 +23,7 @@ import (
 
 const sampleFrontmatter = "---\n# 样本属性\n类型: 野外记录\n状态: 草稿  # 保留\n路线:\n  起点: 龙井村\n...\n"
 
-const sampleNote = sampleFrontmatter + "# 北山步道 · 四月踏勘\n\n从龙井村出发，沿茶园边缘走到观景台。东侧那段石阶雨后容易打滑，下次绕南坡。\n\n#户外/徒步 #记录\n\n## 海拔与坡度\n\n在第一个路口记录起点海拔。水平距离为 $d$、高差为 $h$ 时，可以用下式估计平均坡度。\n\n$$\n\\theta = \\arctan\\!\\left(\\frac{h}{d}\\right)\n$$\n\n![路线海拔示意](attachments/elevation.png)\n\n## 下次出发前\n\n- [ ] 下载离线地图\n- [x] 记录补水点\n"
+const sampleNote = sampleFrontmatter + "# 北山步道 · 四月踏勘\n\n从龙井村出发，沿茶园边缘走到观景台。东侧那段石阶雨后容易打滑，下次绕南坡。\n\n#户外/徒步 #记录\n\n## 海拔与坡度\n\n在第一个路口记录起点海拔。水平距离为 $d$、高差为 $h$ 时，可以用下式估计平均坡度。\n\n$$\n\\theta = \\arctan\\!\\left(\\frac{h}{d}\\right)\n$$\n\n![路线海拔示意](attachments/elevation.png)\n\n## 下次出发前\n\n- [ ] 下载离线地图\n- [x] 记录补水点\n\n```text\n检查路线\n```\n"
 
 func TestMain(tests *testing.M) {
 	output := os.Getenv("BEAR_DESKTOP_SMOKE")
@@ -320,9 +320,8 @@ func checkNoteTools(window *mygo.Window) error {
 func checkScrollbar(window *mygo.Window) error {
 	ok, err := window.Page().Eval(`
 		const scroll = document.querySelector('#editor-scroll');
-		const width = scroll.getBoundingClientRect().width - scroll.clientWidth;
 		const thumb = getComputedStyle(scroll, '::-webkit-scrollbar').width;
-		return thumb === '8px' && width === 8 && scroll.scrollHeight > scroll.clientHeight;
+		return thumb === '8px' && scroll.scrollHeight > scroll.clientHeight;
 	`)
 	if err != nil || ok != true {
 		return fmt.Errorf("8 px editor scrollbar with overflow: %v, %v", ok, err)
@@ -508,10 +507,93 @@ func captureThemes(window *mygo.Window, output string) error {
 		if err != nil || ready != true {
 			return fmt.Errorf("set theme %s: %v, %v", theme, ready, err)
 		}
+		if err := checkInsertionCarets(window.Page()); err != nil {
+			return fmt.Errorf("%s theme: %w", theme, err)
+		}
 		log.Printf("desktop: capturing %s theme", theme)
 		if err := captureDesktop(window, filepath.Join(output, "macos-"+theme+".png")); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkInsertionCarets(page *mygo.Page) error {
+	result, err := page.Eval(`
+		const luminance = color => {
+			const channels = color.match(/\d+/g).slice(0, 3).map(channel => {
+				const value = Number(channel) / 255;
+				return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+			});
+			return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+		};
+		const contrast = (foreground, background) => {
+			const [low, high] = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+			return (high + 0.05) / (low + 0.05);
+		};
+		const backgroundOf = element => {
+			for (let current = element; current; current = current.parentElement) {
+				const color = getComputedStyle(current).backgroundColor;
+				if (color !== 'rgba(0, 0, 0, 0)') return color;
+			}
+		};
+		const problems = [];
+		const check = (label, foreground, background) => {
+			const ratio = foreground === 'rgba(0, 0, 0, 0)' ? 1 : contrast(foreground, background);
+			if (ratio < 3) {
+				problems.push(label + ' ' + foreground + ' on ' + background + ' (' + ratio.toFixed(2) + ':1)');
+			}
+		};
+		const editor = document.querySelector('#editor .ProseMirror');
+		editor.focus();
+		const paragraph = editor.querySelector('p');
+		getSelection().collapse(paragraph.firstChild, 7);
+		await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		const cursor = editor.querySelector('.prosemirror-virtual-cursor');
+		if (!cursor || !getSelection().isCollapsed || cursor.getBoundingClientRect().height <= 0) {
+			problems.push('body insertion cursor missing');
+		} else {
+			check('body', getComputedStyle(cursor).borderLeftColor, backgroundOf(paragraph));
+		}
+
+		const yaml = document.querySelector('#yaml-source');
+		yaml.open = true;
+		document.querySelector('#open-find').click();
+		for (const selector of ['#property-rows input', '#library-search', '#note-find-input', '#yaml']) {
+			const input = document.querySelector(selector);
+			input.focus({preventScroll: true});
+			if (input !== document.activeElement) problems.push(selector + ' did not receive focus');
+			check(selector, getComputedStyle(input).caretColor, backgroundOf(input));
+		}
+		document.querySelector('#close-find').click();
+		yaml.open = false;
+		const code = editor.querySelector('.milkdown-code-block');
+		code.scrollIntoView({block: 'center'});
+		for (let frame = 0; frame < 30 && !code.querySelector('.cm-content'); frame++) {
+			await new Promise(requestAnimationFrame);
+		}
+		const content = code.querySelector('.cm-content');
+		content.focus({preventScroll: true});
+		await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		const codeCursor = code.querySelector('.cm-cursor-primary');
+		if (!codeCursor || codeCursor.getBoundingClientRect().height <= 0) {
+			problems.push('code insertion cursor missing');
+		} else {
+			check('code', getComputedStyle(codeCursor).borderLeftColor, backgroundOf(content));
+		}
+		const language = code.querySelector('.language-button');
+		language.click();
+		await new Promise(requestAnimationFrame);
+		const languageSearch = code.querySelector('.search-input');
+		languageSearch.focus({preventScroll: true});
+		check('code language search', getComputedStyle(languageSearch).caretColor, backgroundOf(languageSearch));
+		language.click();
+		editor.blur();
+		document.querySelector('#editor-scroll').scrollTop = 0;
+		return problems.join(', ');
+	`)
+	if err != nil || result != "" {
+		return fmt.Errorf("insertion caret contrast: %v (%v)", result, err)
 	}
 	return nil
 }

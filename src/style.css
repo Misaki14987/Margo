@@ -56,6 +56,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; }
+input, textarea, .milkdown :where(.ProseMirror) { caret-color: var(--text); }
 button, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; text-align: inherit; cursor: pointer; }
 button:disabled { opacity: .42; cursor: default; }
@@ -298,6 +299,9 @@ button:disabled { opacity: .42; cursor: default; }
   background: var(--bg-editor);
   color: var(--text);
 }
+.milkdown .ProseMirror-focused { --prosemirror-virtual-cursor-color: var(--accent); }
+.milkdown .milkdown-code-block :is(.cm-panel, .tools) input,
+.milkdown :is(.milkdown-image-block, .milkdown-image-inline) input { caret-color: var(--text); }
 .document .milkdown .ProseMirror {
   min-height: 420px;
   margin: 0;
